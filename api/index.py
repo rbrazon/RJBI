@@ -25,7 +25,7 @@ from functools import wraps
 # CONFIG
 # ---------------------------------------------------------------------
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(APP_DIR, "hustler.db")
+DB_PATH = os.path.join("/tmp", "hustler.db")  # Use /tmp for Vercel serverless
 
 SEED_USERNAME = "chiz"
 SEED_EMAIL    = "chiz@hustler.io"
@@ -340,3 +340,68 @@ def api_quiz_submit():
 # INIT
 # ---------------------------------------------------------------------
 init_db()
+
+
+# ---------------------------------------------------------------------
+# VERCEL HANDLER
+# ---------------------------------------------------------------------
+def handler(request):
+    from werkzeug.wrappers import Request
+    from werkzeug.test import EnvironBuilder
+    from io import BytesIO
+
+    # Convert Vercel request to WSGI environ
+    builder = EnvironBuilder(
+        method=request.get('method', 'GET'),
+        path=request.get('path', '/'),
+        query_string=request.get('query', ''),
+        headers=request.get('headers', {}),
+        data=request.get('body', ''),
+    )
+    environ = builder.get_environ()
+
+    # Capture response
+    response_data = []
+    def start_response(status, headers, exc_info=None):
+        response_data.append((status, headers))
+
+    # Call Flask app
+    try:
+        result = app(environ, start_response)
+        body = b''.join(result)
+    except Exception as e:
+        return {
+            'statusCode': 500,
+            'headers': {'Content-Type': 'application/json'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+    if not response_data:
+        return {
+            'statusCode': 500,
+            'headers': {'Content-Type': 'application/json'},
+            'body': json.dumps({'error': 'No response from app'})
+        }
+
+    status, headers = response_data[0]
+    status_code = int(status.split()[0])
+
+    response_headers = {k: v for k, v in headers}
+
+    # Handle binary data
+    if isinstance(body, bytes):
+        # For binary responses, return base64 encoded
+        import base64
+        response_headers['Content-Type'] = response_headers.get('Content-Type', 'application/octet-stream')
+        return {
+            'statusCode': status_code,
+            'headers': response_headers,
+            'body': base64.b64encode(body).decode('utf-8'),
+            'isBase64Encoded': True
+        }
+    else:
+        return {
+            'statusCode': status_code,
+            'headers': response_headers,
+            'body': body
+        }
